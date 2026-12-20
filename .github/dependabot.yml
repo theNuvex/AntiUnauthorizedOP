@@ -1,0 +1,14 @@
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+  - package-ecosystem: gradle
+    directory: /
+    schedule:
+      interval: monthly
+    ignore:
+      # these two have to stay on the same Minecraft version
+      - dependency-name: "io.papermc.paper:paper-api"
+      - dependency-name: "com.github.seeseemelk:MockBukkit-v1.20"
