@@ -1,0 +1,37 @@
+name: AntiUnauthorizedOP
+version: "${version}"
+main: io.github.thenuvex.antiunauthorizedop.AntiUnauthorizedOP
+api-version: "1.13"
+authors: [theNuvex]
+website: https://github.com/theNuvex/AntiUnauthorizedOP
+description: Detects and punishes unauthorized OP and dangerous permissions, blocks sensitive commands.
+
+commands:
+  auop:
+    description: AntiUnauthorizedOP control command
+    usage: /auop <help|info|check <player>|debug|reload>
+
+permissions:
+  auop.admin:
+    description: Access to every /auop sub-command
+    default: op
+    children:
+      auop.info: true
+      auop.check: true
+      auop.debug: true
+      auop.reload: true
+  auop.info:
+    description: /auop help and /auop info
+    default: op
+  auop.check:
+    description: /auop check <player>
+    default: op
+  auop.debug:
+    description: /auop debug
+    default: op
+  auop.reload:
+    description: /auop reload
+    default: op
+  auop.alert:
+    description: Receive alerts about repeated blocked-command attempts
+    default: op

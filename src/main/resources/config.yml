@@ -1,0 +1,190 @@
+# AntiUnauthorizedOP
+
+# Players that are never scanned. Each entry is a name or a UUID, optionally followed by ":yyyy-MM-dd"
+# (trusted until that day, inclusive). UUIDs are better on online-mode servers. On offline-mode servers a
+# name is only as safe as your login plugin.
+# While this list is empty or still has CHANGE_ME in it the plugin only watches and punishes nobody.
+allowed_names:
+  - "CHANGE_ME"
+
+# Optional: trust a name/UUID only when the player connects from one of these addresses ("name=address",
+# one line per address). Recommended for offline-mode servers. If the address is unknown the player is NOT
+# trusted. Behind a proxy the address seen here is the proxy's.
+trusted_ips: []
+# trusted_ips:
+#   - "YourName=203.0.113.7"
+
+# Console commands run in this order when an unauthorized OP / dangerous permission is found.
+# {player} is replaced with the name. "lp" needs LuckPerms, "banip" and "alert" need a plugin that has them
+# (Essentials, AdvancedBan, ...) and "-s" is plugin specific (vanilla "ban" would read it as part of the reason).
+# A command that does not exist is written to the security log, the failsafe below still removes the player.
+# Careful with "lp user {player} clear": it wipes every permission and group of that player for good.
+punish_commands:
+  - "deop {player}"
+  - "lp user {player} clear"
+  - "ban {player} Security: Unauthorized OP/Perms -s"
+  - "banip {player} Security: Unauthorized OP/Perms -s"
+  - "alert &c&l{player} &b&lHave Been &4&lBlocked &b&lBy &c&lSecurity"
+
+# Permissions only trusted players may have. "x.*" matches x and everything below it.
+dangerous_permissions:
+  - "*"
+  - "luckperms.*"
+  - "worldedit.*"
+  - "multiverse.*"
+  - "plugman.*"
+  - "worldguard.*"
+  # more you might want:
+  # - "minecraft.command.op"
+  # - "minecraft.command.deop"
+  # - "bukkit.command.op.*"
+  # - "essentials.*"
+  # - "coreprotect.*"
+  # - "luckperms.editor"
+
+# Commands nobody may run in game, trusted players included. The console is not affected.
+# Case, leading slashes ("//wand" is "wand") and "namespace:" prefixes are ignored.
+blocked_commands:
+  - pl
+  - plugins
+  - ver
+  - version
+  - help
+  - about
+  - icanhasbukkit
+  - op
+  - deop
+  - wand
+  - set
+  - brush
+  - pos1
+  - pos2
+  - hsphere
+  - sphere
+  - plugman
+  - alert
+  - bc
+  - broadcast
+  - lp
+  - luckperms
+  - playerlist
+
+# Also block them inside wrapper commands: /execute ... run op X, /sudo X op X
+scan_wrapped_commands: true
+command_wrappers:
+  - execute
+  - sudo
+
+# Full scan (OP and every permission) in ticks, minimum 1.
+scan_interval_ticks: 40
+# Extra cheap scan of the OP flag only, in ticks. 0 turns it off.
+op_scan_interval_ticks: 10
+# Cancel every command of an unauthorized OP until they are punished.
+block_commands_from_unauthorized_ops: true
+
+# Seconds before the same player can be punished again.
+cooldown_seconds: 30
+
+# If a punished player still has OP or dangerous permissions after this many ticks (no ban plugin,
+# typo in a command, ...) they get kicked. 0 turns it off.
+failsafe_kick_after_ticks: 60
+
+# On startup and on /auop reload, look through ops.json for operators that are not on the trust list.
+# They are logged. With deop_untrusted they also lose OP (only while punishments are active).
+op_audit:
+  enabled: true
+  deop_untrusted: false
+
+# Turn the whitelist on after a punishment and put it back after N seconds (0 = leave it on).
+# The old state is also kept in plugins/AntiUnauthorizedOP/whitelist-state.txt, so if the server
+# crashes inside that window the whitelist is restored on the next start.
+whitelist_on_when_punish: true
+whitelist_auto_off_seconds: 30
+
+punish_on_join_if_op: true
+join_check_delay_ticks: 40
+max_join_retries: 3
+
+# Commands that may change permissions and cause an extra scan.
+perm_change_triggers:
+  - op
+  - deop
+  - lp
+  - luckperms
+  - permission
+  - pex
+  - "lp user"
+  - "permission set"
+
+# true = nothing is printed to the console (the security log is still written). /auop debug ignores this.
+silent: true
+debug: false
+# false = only detect and log, never punish.
+enable_punish: true
+
+# Commands hidden from the client's tab completion.
+# blacklist: hide the listed commands. whitelist: show only the listed commands.
+tab_control:
+  enabled: true
+  mode: blacklist
+  list:
+    - pl
+    - plugins
+    - ver
+    - version
+    - bukkit:pl
+    - bukkit:plugins
+    - bukkit:ver
+    - bukkit:version
+    - about
+    - icanhasbukkit
+    - help
+
+messages:
+  unknown_command: "&fUnknown command. Type \"/help\" for help."
+  failsafe_kick: "&cUnauthorized OP/permissions detected."
+
+# plugins/AntiUnauthorizedOP/<filename>, moved to <filename>.1 once it is bigger than max_size_kb (0 = never).
+security_log:
+  enabled: true
+  filename: "security.log"
+  max_size_kb: 5120
+
+# Warn staff with the alert_permission when a player keeps trying blocked commands.
+blocked_command_alert:
+  enabled: true
+  window_seconds: 10
+  threshold: 3
+  alert_permission: "auop.alert"
+
+# If the plugin gets disabled while the server keeps running it switches itself back on and bans the player
+# whose command looked responsible. Stop, restart and reload are recognised and left alone, but only when a
+# trusted player or the console typed them. Players on the trust list are never suspects.
+# It cannot survive a plugin manager "unload" or somebody deleting the jar.
+anti_disable:
+  enabled: true
+  suspect_window_seconds: 5
+  # A command counts as an attempt when the command itself is one of these (or it is wrapped in /execute,
+  # /sudo) and one of the words after it is a plugin name alias.
+  plugin_manager_keywords:
+    - "plugman"
+    - "plugmanx"
+    - "plm"
+    - "pl"
+    - "plugins"
+  plugin_name_aliases:
+    - "antiunauthorizedop"
+    - "auop"
+    - "op-guard"
+    - "opguard"
+    - "all"
+    - "*"
+  # "reload" and "rl" always count as shutdown commands.
+  stop_command_keywords:
+    - "stop"
+    - "restart"
+    - "end"
+  other_plugins_disabled_threshold: 2
+  max_reenables_per_minute: 5
+  ban_commands:
+    - "ban {player} Attempted to disable a server security plugin"

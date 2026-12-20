@@ -1,0 +1,44 @@
+plugins {
+    id 'java'
+}
+
+repositories {
+    mavenCentral()
+    maven { url = uri('https://repo.papermc.io/repository/maven-public/') }
+}
+
+dependencies {
+    // compiled against 1.20.1 on purpose: the plugin only uses API that already exists in 1.13,
+    // and MockBukkit below is built for exactly this version
+    compileOnly 'io.papermc.paper:paper-api:1.20.1-R0.1-SNAPSHOT'
+
+    testImplementation 'com.github.seeseemelk:MockBukkit-v1.20:3.32.1'
+    testImplementation platform('org.junit:junit-bom:5.11.4')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    // java 8 bytecode loads on every jvm from 8 up, so one jar covers all server versions
+    options.release.set(8)
+    options.compilerArgs += ['-Xlint:-options', '-proc:none']
+}
+
+processResources {
+    // read the version now, not inside the closure (gradle 10 will not allow project access at execution time)
+    def pluginVersion = project.version.toString()
+    inputs.property('version', pluginVersion)
+    filesMatching('plugin.yml') {
+        expand(version: pluginVersion)
+    }
+}
+
+jar {
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
+}
+
+test {
+    useJUnitPlatform()
+}
