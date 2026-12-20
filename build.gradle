@@ -1,3 +1,5 @@
+import org.gradle.api.attributes.java.TargetJvmVersion
+
 plugins {
     id 'java'
 }
@@ -7,18 +9,9 @@ repositories {
     maven { url = uri('https://repo.papermc.io/repository/maven-public/') }
 }
 
-configurations.named('compileClasspath') {
-    attributes {
-        attribute(
-            org.gradle.api.attributes.Attribute.of('org.gradle.jvm.version', Integer),
-            17
-        )
-    }
-}
-
 dependencies {
-    // Compiled against 1.20.1 on purpose: the plugin only uses API that already exists in 1.13,
-    // and MockBukkit below is built for exactly this version.
+    // compiled against 1.20.1 on purpose: the plugin only uses API that already exists in 1.13,
+    // and MockBukkit below is built for exactly this version
     compileOnly 'io.papermc.paper:paper-api:1.20.1-R0.1-SNAPSHOT'
 
     testImplementation 'com.github.seeseemelk:MockBukkit-v1.20:3.32.1'
@@ -29,16 +22,26 @@ dependencies {
 
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
+}
 
-    // Keep Java 8 bytecode compatibility.
+tasks.named('compileJava') {
+    // java 8 bytecode loads on every jvm from 8 up, so one jar covers all server versions
     options.release.set(8)
     options.compilerArgs += ['-Xlint:-options', '-proc:none']
 }
 
+// paper-api is published for java 17+ and gradle would refuse it for a java 8 target. the bytecode we
+// write is still java 8 (see release above), this only tells the dependency lookup that 17 is fine
+configurations.compileClasspath {
+    attributes {
+        attribute(TargetJvmVersion.TARGET_JVM_VERSION_ATTRIBUTE, 17)
+    }
+}
+
 processResources {
+    // read the version now, not inside the closure (gradle 10 will not allow project access at execution time)
     def pluginVersion = project.version.toString()
     inputs.property('version', pluginVersion)
-
     filesMatching('plugin.yml') {
         expand(version: pluginVersion)
     }
