@@ -7,9 +7,18 @@ repositories {
     maven { url = uri('https://repo.papermc.io/repository/maven-public/') }
 }
 
+configurations.named('compileClasspath') {
+    attributes {
+        attribute(
+            org.gradle.api.attributes.Attribute.of('org.gradle.jvm.version', Integer),
+            17
+        )
+    }
+}
+
 dependencies {
-    // compiled against 1.20.1 on purpose: the plugin only uses API that already exists in 1.13,
-    // and MockBukkit below is built for exactly this version
+    // Compiled against 1.20.1 on purpose: the plugin only uses API that already exists in 1.13,
+    // and MockBukkit below is built for exactly this version.
     compileOnly 'io.papermc.paper:paper-api:1.20.1-R0.1-SNAPSHOT'
 
     testImplementation 'com.github.seeseemelk:MockBukkit-v1.20:3.32.1'
@@ -20,15 +29,16 @@ dependencies {
 
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
-    // java 8 bytecode loads on every jvm from 8 up, so one jar covers all server versions
+
+    // Keep Java 8 bytecode compatibility.
     options.release.set(8)
     options.compilerArgs += ['-Xlint:-options', '-proc:none']
 }
 
 processResources {
-    // read the version now, not inside the closure (gradle 10 will not allow project access at execution time)
     def pluginVersion = project.version.toString()
     inputs.property('version', pluginVersion)
+
     filesMatching('plugin.yml') {
         expand(version: pluginVersion)
     }
