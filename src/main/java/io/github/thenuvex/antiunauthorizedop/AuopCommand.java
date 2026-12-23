@@ -1,6 +1,3 @@
-// AntiUnauthorizedOP - Copyright (C) 2026 theNuvex
-// Licensed under the GNU General Public License v3.0 or later, see the LICENSE file.
-
 package io.github.thenuvex.antiunauthorizedop;
 
 import org.bukkit.Bukkit;
@@ -42,11 +39,11 @@ final class AuopCommand implements TabExecutor {
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
         String sub = args.length == 0 ? "help" : args[0].toLowerCase(Locale.ROOT);
         if (!SUBCOMMANDS.contains(sub)) {
-            send(sender, "&cUnknown sub-command. Use &e/auop help&c.");
+            send(sender, "&cUnknown sub-command, try &e/auop help");
             return true;
         }
         if (!allowed(sender, sub)) {
-            send(sender, "&cYou don't have permission to do that.");
+            send(sender, "&cNo permission.");
             return true;
         }
 
@@ -62,7 +59,7 @@ final class AuopCommand implements TabExecutor {
                 break;
             case "debug":
                 plugin.setDebug(!plugin.debug());
-                send(sender, "&7Debug logging is now " + (plugin.debug() ? "&aenabled" : "&cdisabled") + "&7.");
+                send(sender, "&7Debug: " + (plugin.debug() ? "&aon" : "&coff"));
                 break;
             default:
                 check(sender, args);
@@ -95,16 +92,16 @@ final class AuopCommand implements TabExecutor {
         }
         plugin.startTasks();
         plugin.guard().auditOperators();
-        send(sender, "&aConfig reloaded from &7" + plugin.configPath());
+        send(sender, "&aReloaded &7" + plugin.configPath());
     }
 
     private void help(CommandSender to) {
         send(to, BORDER);
         send(to, "&6&lAntiUnauthorizedOP &7v" + plugin.version());
-        send(to, "&e/auop info &8- &7current settings and status");
-        send(to, "&e/auop check <player> &8- &7detailed scan of an online player");
-        send(to, "&e/auop reload &8- &7reload config.yml");
-        send(to, "&e/auop debug &8- &7toggle debug logging");
+        send(to, "&e/auop info &8- &7status and settings");
+        send(to, "&e/auop check <player> &8- &7scan a player");
+        send(to, "&e/auop reload &8- &7reload the config");
+        send(to, "&e/auop debug &8- &7toggle debug");
         send(to, BORDER);
     }
 
@@ -134,7 +131,7 @@ final class AuopCommand implements TabExecutor {
         }
         Player target = Bukkit.getPlayerExact(args[1]);
         if (target == null) {
-            send(to, "&cPlayer not found or not online: &7" + args[1]);
+            send(to, "&cPlayer not online: &7" + args[1]);
             return;
         }
 
@@ -153,7 +150,7 @@ final class AuopCommand implements TabExecutor {
         LocalDate expiry = plugin.trust().expiryOf(trustKey);
 
         send(to, BORDER);
-        send(to, "&6&lFull scan &8- &f" + name + " &8| &bOnline for&8: &7"
+        send(to, "&6&lScan &8- &f" + name + " &8| &bOnline for&8: &7"
                 + (joined == null ? "unknown" : duration(System.currentTimeMillis() - joined)));
         send(to, "&bTrust&8: " + (trusted ? "&ain allowed_names"
                 + (expiry == null || expiry.equals(LocalDate.MAX) ? "" : " &8(until " + expiry + ")")
@@ -161,16 +158,16 @@ final class AuopCommand implements TabExecutor {
         send(to, "&bOP&8: " + (target.isOp() ? "&c&lTRUE" : "&afalse"));
         send(to, "&bGranted permissions&8: &f" + granted.size());
         if (trusted) {
-            send(to, "&7Dangerous-permission check skipped (trusted).");
+            send(to, "&7Trusted, permissions not checked.");
         } else if (matches.isEmpty()) {
-            send(to, "&7No dangerous_permissions pattern matched.");
+            send(to, "&7No dangerous permissions.");
         } else {
-            send(to, "&c" + matches.size() + " dangerous pattern(s) matched&8:");
+            send(to, "&c" + matches.size() + " dangerous:");
             for (String m : matches) send(to, "  &8- &c" + m);
         }
-        send(to, "&bBlocked-command attempts&8: &7" + plugin.probes().recent(CommandMatcher.lc(name))
+        send(to, "&bBlocked commands tried&8: &7" + plugin.probes().recent(CommandMatcher.lc(name))
                 + " in the last " + s.alertWindowSeconds + "s");
-        send(to, "&bLast punishment&8: &7" + (punished == null ? "none within the cooldown window"
+        send(to, "&bLast punishment&8: &7" + (punished == null ? "none recently"
                 : duration(System.currentTimeMillis() - punished) + " ago"));
         send(to, "&lVerdict&8: " + (trusted ? "&a&lTRUSTED" : dangerous ? "&c&lDANGEROUS" : "&a&lSAFE")
                 + " &8(" + (System.nanoTime() - started) / 1000L + "\u00b5s)");

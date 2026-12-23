@@ -1,6 +1,3 @@
-// AntiUnauthorizedOP - Copyright (C) 2026 theNuvex
-// Licensed under the GNU General Public License v3.0 or later, see the LICENSE file.
-
 package io.github.thenuvex.antiunauthorizedop;
 
 import org.bukkit.entity.Player;
@@ -31,14 +28,14 @@ class TrustListTest {
     }
 
     @Test
-    void nameMatchingIsCaseInsensitive() {
+    void caseInsensitive() {
         TrustList trust = parse("Admin");
         assertTrue(trust.isTrusted(player("ADMIN", UUID.randomUUID())));
         assertFalse(trust.isTrusted(player("Other", UUID.randomUUID())));
     }
 
     @Test
-    void uuidEntriesWorkWithAndWithoutDashes() {
+    void uuidFormats() {
         UUID id = UUID.randomUUID();
         assertTrue(parse(id.toString()).isTrusted(player("Renamed", id)));
         assertTrue(parse(id.toString().replace("-", "").toUpperCase()).isTrusted(player("Renamed", id)));
@@ -46,7 +43,7 @@ class TrustListTest {
     }
 
     @Test
-    void expiryDatesAreRespected() {
+    void expiry() {
         LocalDate yesterday = LocalDate.now().minusDays(1);
         LocalDate tomorrow = LocalDate.now().plusDays(1);
         TrustList trust = parse("Old:" + yesterday, "New:" + tomorrow, "Forever");
@@ -57,7 +54,7 @@ class TrustListTest {
     }
 
     @Test
-    void placeholderAndInvalidEntriesTrustNobody() {
+    void placeholder() {
         assertFalse(parse("CHANGE_ME").isConfigured());
         assertFalse(parse("change_me").isTrusted(player("change_me", UUID.randomUUID())));
         TrustList broken = parse("Admin:2026-13-45");
@@ -65,8 +62,47 @@ class TrustListTest {
         assertNull(broken.keyFor(player("Admin", UUID.randomUUID())));
     }
 
+    private static Player account(String name, UUID id, String address) {
+        return TestSupport.player(name, id, false, Collections.<String, Boolean>emptyMap(), address);
+    }
+
     @Test
-    void entryWithBrokenDateIsDroppedCompletely() {
+    void namePinCoversUuid() {
+        UUID id = UUID.randomUUID();
+        TrustList trust = TrustList.parse(Arrays.asList("Admin", id.toString()),
+                Arrays.asList("Admin=10.0.0.5"), null, LOG);
+        assertFalse(trust.isTrusted(account("Admin", id, "192.168.1.9")));
+        assertTrue(trust.isTrusted(account("Admin", id, "10.0.0.5")));
+    }
+
+    @Test
+    void uuidPinCoversName() {
+        UUID id = UUID.randomUUID();
+        TrustList trust = TrustList.parse(Arrays.asList("Admin", id.toString()),
+                Arrays.asList(id + "=10.0.0.5"), null, LOG);
+        assertFalse(trust.isTrusted(account("Admin", id, "192.168.1.9")));
+        assertTrue(trust.isTrusted(account("Admin", id, "10.0.0.5")));
+    }
+
+    @Test
+    void twoPins() {
+        UUID id = UUID.randomUUID();
+        TrustList trust = TrustList.parse(Arrays.asList("Admin", id.toString()),
+                Arrays.asList("Admin=10.0.0.5", id + "=10.0.0.6"), null, LOG);
+        assertTrue(trust.isTrusted(account("Admin", id, "10.0.0.5")));
+        assertTrue(trust.isTrusted(account("Admin", id, "10.0.0.6")));
+        assertFalse(trust.isTrusted(account("Admin", id, "10.0.0.7")));
+    }
+
+    @Test
+    void unpinnedUuid() {
+        UUID id = UUID.randomUUID();
+        TrustList trust = TrustList.parse(Arrays.asList(id.toString()), Collections.<String>emptyList(), null, LOG);
+        assertTrue(trust.isTrusted(account("Whatever", id, "192.168.1.9")));
+    }
+
+    @Test
+    void brokenDate() {
         TrustList trust = parse("Admin:2026-13-45", "Other:nonsense");
         assertFalse(trust.isConfigured());
         assertFalse(trust.isTrusted(player("Other:nonsense", UUID.randomUUID())));
@@ -74,7 +110,7 @@ class TrustListTest {
     }
 
     @Test
-    void manyDifferentAddressesDoNotGrowTheLogMemoryWithoutLimit() {
+    void manyAddresses() {
         SecurityLog quiet = new SecurityLog(new File("."), TestSupport.settings("security_log:\n  enabled: false\n"), LOG);
         TrustList trust = TrustList.parse(Arrays.asList("Admin"), Arrays.asList("Admin=10.0.0.5"), quiet, LOG);
         for (int i = 0; i < 3000; i++) {
@@ -93,7 +129,7 @@ class TrustListTest {
     }
 
     @Test
-    void pinnedNameIsTrustedOnlyFromItsAddresses() {
+    void pinned() {
         TrustList trust = pinned("Admin", "Admin=10.0.0.5", "admin=2001:db8::1");
         assertTrue(trust.isTrusted(playerAt("Admin", "10.0.0.5")));
         assertTrue(trust.isTrusted(playerAt("ADMIN", "2001:db8:0:0:0:0:0:1")));
@@ -102,24 +138,24 @@ class TrustListTest {
     }
 
     @Test
-    void pinnedNameFailsClosedWithoutAnAddress() {
+    void noAddress() {
         assertFalse(pinned("Admin", "Admin=10.0.0.5").isTrusted(playerAt("Admin", null)));
     }
 
     @Test
-    void unpinnedEntriesIgnoreTheAddress() {
+    void unpinned() {
         assertTrue(parse("Admin").isTrusted(playerAt("Admin", "6.6.6.6")));
         assertTrue(parse("Admin").isTrusted(playerAt("Admin", null)));
     }
 
     @Test
-    void malformedBindingsAreIgnored() {
+    void badBindings() {
         TrustList trust = pinned("Admin", "Admin", "=10.0.0.5", "Admin=");
         assertTrue(trust.isTrusted(playerAt("Admin", "6.6.6.6")));
     }
 
     @Test
-    void offlinePlayersAreMatchedByNameOrUuidIgnoringAddresses() {
+    void offlinePlayers() {
         UUID id = UUID.randomUUID();
         TrustList trust = pinned("Admin", "Admin=10.0.0.5");
         assertTrue(trust.isListed("admin", null));
@@ -128,7 +164,7 @@ class TrustListTest {
     }
 
     @Test
-    void addressesAreNormalisedWithoutDnsLookups() {
+    void addressParsing() {
         assertEquals("2001:db8:0:0:0:0:0:1", TrustList.normalizeAddress("2001:DB8::1"));
         assertEquals("10.0.0.5", TrustList.normalizeAddress(" 10.0.0.5 "));
         assertNull(TrustList.normalizeAddress("example.com"));
@@ -137,13 +173,13 @@ class TrustListTest {
     }
 
     @Test
-    void nameEntriesAreDetected() {
+    void nameEntries() {
         assertTrue(parse("Admin").hasNameEntries());
         assertFalse(parse(UUID.randomUUID().toString()).hasNameEntries());
     }
 
     @Test
-    void emptyListIsNotConfigured() {
+    void emptyList() {
         assertFalse(parse().isConfigured());
         assertTrue(parse("Admin").isConfigured());
     }

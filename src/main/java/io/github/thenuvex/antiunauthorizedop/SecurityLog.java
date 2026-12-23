@@ -1,6 +1,3 @@
-// AntiUnauthorizedOP - Copyright (C) 2026 theNuvex
-// Licensed under the GNU General Public License v3.0 or later, see the LICENSE file.
-
 package io.github.thenuvex.antiunauthorizedop;
 
 import java.io.File;
@@ -51,17 +48,17 @@ final class SecurityLog {
                 w.write("[" + time + "] " + sanitize(message) + System.lineSeparator());
             }
         } catch (IOException ex) {
-            logger.warning("Could not write security log: " + ex.getMessage());
+            logger.warning("Couldn't write security log: " + ex.getMessage());
         }
     }
 
-    // player controlled text ends up in here, so no line breaks and no endless lines
     static String sanitize(String s) {
         if (s == null) return "";
         StringBuilder sb = new StringBuilder(Math.min(s.length(), MAX_LINE));
         for (int i = 0; i < s.length() && sb.length() < MAX_LINE; i++) {
             char c = s.charAt(i);
-            sb.append(c < 0x20 || c == 0x7f ? '?' : c);
+            boolean lineBreak = c < 0x20 || c == 0x7f || c == 0x85 || c == 0x2028 || c == 0x2029;
+            sb.append(lineBreak ? '?' : c);
         }
         if (s.length() > MAX_LINE) sb.append("...(truncated)");
         return sb.toString();

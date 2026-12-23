@@ -1,6 +1,3 @@
-// AntiUnauthorizedOP - Copyright (C) 2026 theNuvex
-// Licensed under the GNU General Public License v3.0 or later, see the LICENSE file.
-
 package io.github.thenuvex.antiunauthorizedop;
 
 import org.bukkit.Bukkit;
@@ -11,7 +8,6 @@ import java.util.Deque;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
-// counts blocked command attempts per player and pings staff when someone keeps at it
 final class ProbeTracker {
 
     private final AntiUnauthorizedOP plugin;
@@ -23,7 +19,7 @@ final class ProbeTracker {
 
     void record(Player player, String raw) {
         Settings s = plugin.settings();
-        plugin.securityLog().write("Player '" + player.getName() + "' attempted a blocked command: " + raw);
+        plugin.securityLog().write(player.getName() + " tried a blocked command: " + raw);
         if (!s.alertEnabled) return;
 
         long now = System.currentTimeMillis();
@@ -35,8 +31,8 @@ final class ProbeTracker {
             while (!times.isEmpty() && now - times.peekFirst() > window) times.pollFirst();
             if (times.size() < s.alertThreshold) return;
 
-            String msg = "[AntiOP] " + player.getName() + " attempted " + times.size()
-                    + " blocked commands in " + s.alertWindowSeconds + "s, possible probing.";
+            String msg = "[AntiOP] " + player.getName() + " tried " + times.size() + " blocked commands in "
+                    + s.alertWindowSeconds + "s";
             times.clear();
             plugin.securityLog().write(msg);
             if (!s.silent) plugin.warn(msg);

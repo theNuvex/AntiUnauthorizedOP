@@ -1,6 +1,3 @@
-// AntiUnauthorizedOP - Copyright (C) 2026 theNuvex
-// Licensed under the GNU General Public License v3.0 or later, see the LICENSE file.
-
 package io.github.thenuvex.antiunauthorizedop;
 
 import org.bukkit.Bukkit;
@@ -15,17 +12,12 @@ import java.util.Deque;
 import java.util.List;
 import java.util.Set;
 
-// tries to keep the plugin alive when somebody disables it (plugman and friends) while the server
-// keeps running. normal stops and reloads are left alone
 final class AntiDisable {
 
     private static final long STOP_SIGNAL_MILLIS = 60_000L;
     private static final long REENABLE_PENDING_MILLIS = 5_000L;
     private static final long OTHER_DISABLE_WINDOW_MILLIS = 3_000L;
     private static final int MAX_CARRIERS = 8;
-
-    private static Method isStopping;
-    private static boolean isStoppingResolved;
 
     private final AntiUnauthorizedOP plugin;
     private final Deque<Long> reenables = new ArrayDeque<>();
@@ -40,44 +32,41 @@ final class AntiDisable {
         this.plugin = plugin;
     }
 
-    void observePlayerCommand(Player player, String[] tokens) {
+    void onPlayerCommand(Player player, String[] tokens) {
         Settings s = plugin.settings();
         if (!s.antiDisableEnabled) return;
 
         boolean trusted = plugin.trust().isTrusted(player);
-        if (!trusted && isDisableAttempt(tokens, s.managerKeywords, s.nameAliases, s.commandWrappers)) {
+        if (!trusted && isDisableCommand(tokens, s.managerKeywords, s.nameAliases, s.commandWrappers, s.disableVerbs)) {
             suspect = player.getName();
             suspectTime = System.currentTimeMillis();
         }
-        // only trusted players can announce a shutdown, otherwise a rogue admin could type /stop
-        // and then has a minute to switch the plugin off
         if (trusted && canStopServer(player) && plugin.matcher().isShutdown(tokens)) {
             shutdownSignal = System.currentTimeMillis();
         }
     }
 
-    void observeConsoleCommand(String[] tokens) {
+    void onConsoleCommand(String[] tokens) {
         if (plugin.settings().antiDisableEnabled && plugin.matcher().isShutdown(tokens)) {
             shutdownSignal = System.currentTimeMillis();
         }
     }
 
-    void observeOtherPluginDisabled() {
+    void onOtherDisable() {
         long now = System.currentTimeMillis();
         otherDisables.addLast(now);
         trim(otherDisables, now, OTHER_DISABLE_WINDOW_MILLIS);
     }
 
-    // the command itself has to be a plugin manager (or wrapped in execute/sudo) and name this plugin
-    // somewhere after it. "/msg pl all" doesn't count
-    static boolean isDisableAttempt(String[] tokens, Set<String> managers, Set<String> aliases, Set<String> wrappers) {
+    static boolean isDisableCommand(String[] tokens, Set<String> managers, Set<String> aliases,
+                                    Set<String> wrappers, Set<String> verbs) {
         if (tokens.length == 0) return false;
 
         int managerAt = -1;
         String first = CommandMatcher.normalize(tokens[0]);
         if (managers.contains(first)) {
             managerAt = 0;
-        } else if (wrappers.contains(first)) {
+        } else if (wrappers.contains(first) || CommandMatcher.isRunStyle(first)) {
             for (int i = 1; i < tokens.length; i++) {
                 if (managers.contains(CommandMatcher.normalize(tokens[i]))) {
                     managerAt = i;
@@ -87,10 +76,14 @@ final class AntiDisable {
         }
         if (managerAt < 0) return false;
 
+        boolean verb = false;
+        boolean named = false;
         for (int i = managerAt + 1; i < tokens.length; i++) {
-            if (aliases.contains(CommandMatcher.lc(tokens[i]))) return true;
+            String word = CommandMatcher.lc(tokens[i]);
+            if (verbs.contains(word)) verb = true;
+            if (aliases.contains(word)) named = true;
         }
-        return false;
+        return verb && named;
     }
 
     private static boolean canStopServer(Player p) {
@@ -102,78 +95,67 @@ final class AntiDisable {
         while (!times.isEmpty() && now - times.peekFirst() > window) times.pollFirst();
     }
 
-    // Paper has Server#isStopping(), Spigot does not, so it is looked up by reflection
     private static boolean serverStopping() {
         try {
-            if (!isStoppingResolved) {
-                isStoppingResolved = true;
-                try {
-                    isStopping = Bukkit.getServer().getClass().getMethod("isStopping");
-                } catch (NoSuchMethodException ex) {
-                    isStopping = null;
-                }
-            }
-            return isStopping != null && Boolean.TRUE.equals(isStopping.invoke(Bukkit.getServer()));
-        } catch (ReflectiveOperationException | RuntimeException ex) {
+            Method m = Bukkit.getServer().getClass().getMethod("isStopping");
+            return (Boolean) m.invoke(Bukkit.getServer());
+        } catch (ReflectiveOperationException ex) {
             return false;
         }
     }
 
-    // runs inside disablePlugin(), tasks and listeners are already on their way out. bans work from here,
-    // the re-enable has to wait a tick and go through another plugin's scheduler
     void onDisable() {
         Settings s = plugin.settings();
         if (s == null || !s.antiDisableEnabled) return;
-        // the jvm shutdown hook and the watchdog disable plugins from their own thread
+        // off the main thread = jvm shutdown
         if (!Bukkit.isPrimaryThread()) return;
 
         long now = System.currentTimeMillis();
         if (reenableScheduledAt != 0L && now - reenableScheduledAt < REENABLE_PENDING_MILLIS) return;
 
         String who = suspect != null && now - suspectTime <= s.suspectWindowSeconds * 1000L ? suspect : null;
+        suspect = null;
 
-        // "plugman disable all" takes other plugins down too, so a known suspect wins over the "others went down" hint
         trim(otherDisables, now, OTHER_DISABLE_WINDOW_MILLIS);
         boolean stopSignal = shutdownSignal != 0L && now - shutdownSignal <= STOP_SIGNAL_MILLIS;
         boolean manyOthers = who == null && otherDisables.size() >= s.otherPluginsThreshold;
         if (serverStopping() || stopSignal || manyOthers) return;
 
-        plugin.securityLog().write("Plugin disabled while the server kept running."
-                + (who != null ? " Suspect: " + who : " No suspect (probably the console)."));
+        plugin.securityLog().write("Disabled while the server is running, " + (who != null ? "suspect: " + who : "no suspect"));
         if (who != null) banSuspect(who, s);
 
         trim(reenables, now, 60_000L);
+        long delayMillis = 0L;
         if (reenables.size() >= s.maxReenablesPerMinute) {
-            String msg = "Disabled again but the re-enable limit was reached; not re-enabling. Investigate manually.";
+            delayMillis = Math.max(1_000L, 60_000L - (now - reenables.peekFirst()));
+            String msg = "Disabled too many times in a minute, re-enabling in " + (delayMillis + 999L) / 1000L + "s.";
             plugin.securityLog().write(msg);
             plugin.warn(msg);
-            return;
         }
-        reenables.addLast(now);
-        scheduleReenable();
+        reenables.addLast(now + delayMillis);
+        queueReenable(delayMillis);
     }
 
     private void banSuspect(String name, Settings s) {
         if (!Guard.isPlainName(name)) {
-            plugin.securityLog().write("Suspect '" + name + "' has an unusual name, not banning it automatically.");
+            plugin.securityLog().write("Not auto-banning weird name '" + name + "'");
             return;
         }
         for (String template : s.antiDisableBanCommands) {
-            plugin.runAsConsole(template.replace("{player}", name), "Anti-disable ban");
+            plugin.console(template.replace("{player}", name), "Anti-disable ban");
         }
-        plugin.securityLog().write("Banned suspected disabler: " + name);
+        plugin.securityLog().write("Banned " + name + " for disabling the plugin");
     }
 
-    // the task goes to several plugins because "plugman disable all" kills most of them in the same tick, and
-    // their tasks with them. the first one to run does the work, the others see the plugin is already on
-    private void scheduleReenable() {
+    // our own tasks die with us, so borrow other plugins' schedulers
+    private void queueReenable(long delayMillis) {
         List<Plugin> carriers = new ArrayList<>();
         for (Plugin p : Bukkit.getPluginManager().getPlugins()) {
             if (p != plugin && p.isEnabled()) carriers.add(p);
             if (carriers.size() >= MAX_CARRIERS) break;
         }
         if (carriers.isEmpty()) {
-            plugin.warn("Cannot re-enable: no other enabled plugin available to schedule the task.");
+            plugin.warn("Can't re-enable, no other plugin to schedule with.");
             return;
         }
 
@@ -181,7 +163,7 @@ final class AntiDisable {
             try {
                 reenable();
             } catch (Throwable t) {
-                plugin.warn("Automatic re-enable failed: " + t);
+                plugin.warn("Re-enable failed: " + t);
             } finally {
                 reenableScheduledAt = 0L;
             }
@@ -189,17 +171,21 @@ final class AntiDisable {
 
         reenableScheduledAt = System.currentTimeMillis();
         boolean scheduled = false;
+        long delayTicks = Math.max(1L, delayMillis / 50L);
         for (Plugin carrier : carriers) {
             try {
-                Bukkit.getScheduler().runTask(carrier, task);
+                if (delayMillis > 0L) {
+                    Bukkit.getScheduler().runTaskLater(carrier, task, delayTicks);
+                } else {
+                    Bukkit.getScheduler().runTask(carrier, task);
+                }
                 scheduled = true;
             } catch (RuntimeException ex) {
-                // that plugin is already on its way out, the others still get a chance
             }
         }
         if (!scheduled) {
             reenableScheduledAt = 0L;
-            plugin.warn("Could not schedule the automatic re-enable.");
+            plugin.warn("Couldn't schedule the re-enable.");
         }
     }
 
@@ -208,12 +194,12 @@ final class AntiDisable {
         PluginManager pm = Bukkit.getPluginManager();
         Plugin registered = pm.getPlugin(plugin.getName());
         if (registered == null) {
-            plugin.warn("Plugin was unloaded, so it cannot be re-enabled automatically. Restart the server.");
-            plugin.securityLog().write("Plugin was unloaded while the server kept running; restart required.");
+            plugin.warn("Plugin was unloaded, restart the server to get it back.");
+            plugin.securityLog().write("Plugin was unloaded, restart needed.");
             return;
         }
         if (registered != plugin) return;
         pm.enablePlugin(plugin);
-        plugin.securityLog().write("Plugin re-enabled automatically after an unexpected disable.");
+        plugin.securityLog().write("Re-enabled.");
     }
 }

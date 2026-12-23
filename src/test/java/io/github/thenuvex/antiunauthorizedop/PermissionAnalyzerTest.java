@@ -1,6 +1,3 @@
-// AntiUnauthorizedOP - Copyright (C) 2026 theNuvex
-// Licensed under the GNU General Public License v3.0 or later, see the LICENSE file.
-
 package io.github.thenuvex.antiunauthorizedop;
 
 import org.bukkit.entity.Player;
@@ -30,40 +27,40 @@ class PermissionAnalyzerTest {
     }
 
     @Test
-    void subNodeOfWildcardPatternIsFlagged() {
+    void wildcardChild() {
         assertEquals(1, matches(false, "luckperms.user.modifygroup").size());
     }
 
     @Test
-    void exactWildcardNodeIsFlagged() {
+    void wildcardItself() {
         assertEquals(1, matches(false, "worldedit.*").size());
     }
 
     @Test
-    void exactNodeIsFlagged() {
+    void exactNode() {
         assertEquals(1, matches(false, "plugman.use").size());
     }
 
     @Test
-    void unrelatedPermissionsAreIgnored() {
+    void unrelated() {
         assertTrue(matches(false, "essentials.fly", "worldeditor.something").isEmpty());
     }
 
     @Test
-    void siblingPrefixIsNotMistakenForTheWildcard() {
+    void similarPrefix() {
         assertTrue(matches(false, "worldeditor.*").isEmpty());
         assertTrue(matches(false, "luckpermsplus.admin", "worldedit-extras.*").isEmpty());
         assertEquals(1, matches(false, "worldedit*").size());
     }
 
     @Test
-    void allMatchesAreListedUnlessFirstOnly() {
+    void firstOnly() {
         assertEquals(2, matches(false, "luckperms.user.modifygroup", "worldedit.wand").size());
         assertEquals(1, matches(true, "luckperms.user.modifygroup", "worldedit.wand").size());
     }
 
     @Test
-    void negatedPermissionsAreIgnored() {
+    void negated() {
         Map<String, Boolean> perms = new HashMap<>();
         perms.put("luckperms.user.modifygroup", false);
         Player p = TestSupport.player("Test", UUID.randomUUID(), false, perms);

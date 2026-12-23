@@ -1,6 +1,3 @@
-// AntiUnauthorizedOP - Copyright (C) 2026 theNuvex
-// Licensed under the GNU General Public License v3.0 or later, see the LICENSE file.
-
 package io.github.thenuvex.antiunauthorizedop;
 
 import org.bukkit.entity.Player;
@@ -21,7 +18,7 @@ public final class GuardListener implements Listener {
         this.plugin = plugin;
     }
 
-    // HIGHEST on purpose, other plugins are done rewriting the message by then so this is what would really run
+    // HIGHEST so we see the command after other plugins are done with it
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onCommand(PlayerCommandPreprocessEvent event) {
         String raw = event.getMessage();
@@ -33,7 +30,6 @@ public final class GuardListener implements Listener {
 
         Player player = event.getPlayer();
         CommandMatcher matcher = plugin.matcher();
-        plugin.antiDisable().observePlayerCommand(player, CommandMatcher.tokens(lower));
 
         if (matcher.findBlocked(lower) != null) {
             event.setCancelled(true);
@@ -46,13 +42,21 @@ public final class GuardListener implements Listener {
         if (plugin.punishmentsActive() && plugin.settings().blockUntrustedOpCommands
                 && player.isOp() && !plugin.trust().isTrusted(player)) {
             event.setCancelled(true);
-            plugin.securityLog().write("Cancelled a command of unauthorized OP '" + player.getName() + "': " + raw);
-            guard.safeCheck(player, false);
+            plugin.securityLog().write("Blocked command from unauthorized OP " + player.getName() + ": " + raw);
+            guard.tryCheck(player, false);
             return;
         }
 
-        if (matcher.changesPermissions(lower)) guard.rescanAllSoon();
-        guard.recheckSoon(player);
+        String[] args = CommandMatcher.tokens(lower);
+        plugin.antiDisable().onPlayerCommand(player, args);
+
+        if (CommandMatcher.isWhitelistToggle(args) && plugin.trust().isTrusted(player)
+                && player.hasPermission("minecraft.command.whitelist")) {
+            guard.keepWhitelist();
+        }
+
+        if (matcher.changesPermissions(lower)) guard.rescanLater();
+        guard.checkLater(player);
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
@@ -61,8 +65,10 @@ public final class GuardListener implements Listener {
         if (command == null || command.trim().isEmpty()) return;
 
         String lower = CommandMatcher.lc(CommandMatcher.stripSlashes(command.trim()));
-        plugin.antiDisable().observeConsoleCommand(CommandMatcher.tokens(lower));
-        if (plugin.matcher().changesPermissions(lower)) plugin.guard().rescanAllSoon();
+        String[] args = CommandMatcher.tokens(lower);
+        plugin.antiDisable().onConsoleCommand(args);
+        if (CommandMatcher.isWhitelistToggle(args)) plugin.guard().keepWhitelist();
+        if (plugin.matcher().changesPermissions(lower)) plugin.guard().rescanLater();
     }
 
     @EventHandler
@@ -71,8 +77,7 @@ public final class GuardListener implements Listener {
         plugin.guard().playerJoined(player);
 
         if (!plugin.trust().isConfigured() && player.hasPermission("auop.admin")) {
-            player.sendMessage("\u00a7e[AntiUnauthorizedOP] Monitor-only mode: nobody is punished until you put your name "
-                    + "or UUID in allowed_names (config.yml) and run /auop reload.");
+            player.sendMessage("\u00a7e[AntiOP] Monitor-only: add your name to allowed_names in config.yml, then /auop reload.");
         }
     }
 
@@ -83,6 +88,6 @@ public final class GuardListener implements Listener {
 
     @EventHandler
     public void onPluginDisable(PluginDisableEvent event) {
-        if (event.getPlugin() != plugin) plugin.antiDisable().observeOtherPluginDisabled();
+        if (event.getPlugin() != plugin) plugin.antiDisable().onOtherDisable();
     }
 }

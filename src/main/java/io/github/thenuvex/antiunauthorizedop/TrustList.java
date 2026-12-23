@@ -1,6 +1,3 @@
-// AntiUnauthorizedOP - Copyright (C) 2026 theNuvex
-// Licensed under the GNU General Public License v3.0 or later, see the LICENSE file.
-
 package io.github.thenuvex.antiunauthorizedop;
 
 import org.bukkit.entity.Player;
@@ -10,6 +7,7 @@ import java.net.InetSocketAddress;
 import java.net.UnknownHostException;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -22,12 +20,10 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.logging.Logger;
 import java.util.regex.Pattern;
 
-// who is never scanned. an entry is a name or UUID, optionally ":yyyy-MM-dd", and can be pinned to IPs
 final class TrustList {
 
     static final String PLACEHOLDER = "change_me";
 
-    // the "already logged" set is keyed by things a stranger controls (addresses), so keep it small
     private static final int MAX_REPORTED = 512;
 
     private static final Pattern UUID_DASHED =
@@ -58,17 +54,14 @@ final class TrustList {
                     expiry = LocalDate.parse(entry.substring(idx + 1).trim());
                     key = entry.substring(0, idx);
                 } catch (DateTimeParseException ex) {
-                    // dropping it is safer than keeping "name:garbage" as a name nobody can have
-                    logger.warning("allowed_names entry '" + entry + "' has an invalid date (expected yyyy-MM-dd), "
-                            + "ignoring the entry.");
+                    logger.warning("Bad date in allowed_names entry '" + entry + "' (use yyyy-MM-dd), ignoring it.");
                     continue;
                 }
             }
             key = normalizeKey(key);
             if (key.isEmpty() || key.equals(PLACEHOLDER)) continue;
             if (!isUuid(key) && !key.matches("[a-z0-9_.]{1,32}")) {
-                logger.warning("allowed_names entry '" + entry + "' does not look like a Minecraft name or UUID. "
-                        + "Check the spelling and that each entry is written as '- name' on its own line.");
+                logger.warning("allowed_names entry '" + entry + "' doesn't look like a name or UUID");
             }
             entries.put(key, expiry);
         }
@@ -79,7 +72,7 @@ final class TrustList {
             String key = eq > 0 ? normalizeKey(binding.substring(0, eq)) : "";
             String ip = eq > 0 ? normalizeAddress(binding.substring(eq + 1)) : null;
             if (key.isEmpty() || ip == null) {
-                logger.warning("trusted_ips entry '" + binding + "' is not in the form name=ip-address and was ignored.");
+                logger.warning("Ignoring trusted_ips entry '" + binding + "', expected name=ip");
                 continue;
             }
             addresses.computeIfAbsent(key, k -> new HashSet<>()).add(ip);
@@ -87,7 +80,6 @@ final class TrustList {
         return new TrustList(entries, addresses, log);
     }
 
-    // canonical text of an IPv4/IPv6 literal, or null. no dns lookups
     static String normalizeAddress(String raw) {
         String text = raw.trim();
         boolean v4 = IPV4.matcher(text).matches();
@@ -133,14 +125,33 @@ final class TrustList {
         return false;
     }
 
-    // the key (lowercase name or UUID) this player is trusted under right now, or null
     String keyFor(Player player) {
         String name = CommandMatcher.lc(player.getName());
-        if (isActive(name) && addressAllowed(name, player)) return name;
         UUID id = player.getUniqueId();
-        if (id != null) {
-            String uuid = CommandMatcher.lc(id.toString());
-            if (isActive(uuid) && addressAllowed(uuid, player)) return uuid;
+        String uuid = id == null ? null : CommandMatcher.lc(id.toString());
+
+        List<String> listed = new ArrayList<>();
+        if (isActive(name)) listed.add(name);
+        if (uuid != null && isActive(uuid)) listed.add(uuid);
+        if (listed.isEmpty()) return null;
+
+        // a pin on the name or the uuid counts for both
+        boolean pinned = false;
+        for (String key : listed) {
+            if (addresses.containsKey(key)) pinned = true;
+        }
+        if (!pinned) return listed.get(0);
+
+        String ip = addressOf(player);
+        if (ip != null) {
+            for (String key : listed) {
+                Set<String> allowed = addresses.get(key);
+                if (allowed != null && allowed.contains(ip)) return key;
+            }
+        }
+        if (log != null && once(listed.get(0) + "@" + ip)) {
+            log.write(player.getName() + " joined from " + (ip == null ? "an unknown address" : ip)
+                    + ", not a pinned address for " + listed.get(0) + ". Not trusted.");
         }
         return null;
     }
@@ -149,7 +160,6 @@ final class TrustList {
         return keyFor(player) != null;
     }
 
-    // for players that are not online, so no address to compare
     boolean isListed(String name, UUID id) {
         return (name != null && isActive(CommandMatcher.lc(name)))
                 || (id != null && isActive(CommandMatcher.lc(id.toString())));
@@ -167,7 +177,7 @@ final class TrustList {
         return reported.size();
     }
 
-    private boolean firstTime(String what) {
+    private boolean once(String what) {
         if (reported.size() >= MAX_REPORTED) reported.clear();
         return reported.add(what);
     }
@@ -176,32 +186,16 @@ final class TrustList {
         LocalDate expiry = entries.get(key);
         if (expiry == null) return false;
         if (expiry.equals(LocalDate.MAX) || !LocalDate.now().isAfter(expiry)) return true;
-        if (log != null && firstTime("expired:" + key)) {
-            log.write("allowed_names entry '" + key + "' expired on " + expiry + "; normal checks now apply.");
-        }
-        return false;
-    }
-
-    private boolean addressAllowed(String key, Player player) {
-        Set<String> allowed = addresses.get(key);
-        if (allowed == null) return true;
-        String ip = addressOf(player);
-        if (ip != null && allowed.contains(ip)) return true;
-        if (log != null && firstTime(key + "@" + ip)) {
-            log.write("'" + player.getName() + "' is listed in allowed_names but connected from " + ip
-                    + ", which is not one of the addresses pinned to '" + key + "'. Not trusted.");
+        if (log != null && once("expired:" + key)) {
+            log.write("Trust for " + key + " expired on " + expiry);
         }
         return false;
     }
 
     static String addressOf(Player player) {
-        try {
-            InetSocketAddress socket = player.getAddress();
-            if (socket == null || socket.getAddress() == null) return null;
-            return stripZone(socket.getAddress().getHostAddress());
-        } catch (RuntimeException ex) {
-            return null;
-        }
+        InetSocketAddress socket = player.getAddress();
+        if (socket == null || socket.getAddress() == null) return null;
+        return stripZone(socket.getAddress().getHostAddress());
     }
 
     String describe() {

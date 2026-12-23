@@ -1,6 +1,3 @@
-// AntiUnauthorizedOP - Copyright (C) 2026 theNuvex
-// Licensed under the GNU General Public License v3.0 or later, see the LICENSE file.
-
 package io.github.thenuvex.antiunauthorizedop;
 
 import org.bukkit.configuration.InvalidConfigurationException;
@@ -30,7 +27,6 @@ final class TestSupport {
         return new Settings(config);
     }
 
-    // a Player stand-in that only answers the methods the pure logic calls
     static Player player(String name, UUID uuid, boolean op, Map<String, Boolean> permissions) {
         return player(name, uuid, op, permissions, null);
     }

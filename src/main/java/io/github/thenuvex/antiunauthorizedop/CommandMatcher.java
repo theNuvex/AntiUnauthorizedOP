@@ -1,6 +1,3 @@
-// AntiUnauthorizedOP - Copyright (C) 2026 theNuvex
-// Licensed under the GNU General Public License v3.0 or later, see the LICENSE file.
-
 package io.github.thenuvex.antiunauthorizedop;
 
 import java.util.Arrays;
@@ -11,8 +8,9 @@ import java.util.Set;
 
 final class CommandMatcher {
 
-    // always treated as "the server is going down", on top of anti_disable.stop_command_keywords
     private static final Set<String> SHUTDOWN = new HashSet<>(Arrays.asList("stop", "restart", "reload", "rl"));
+
+    private static final Set<String> RUN_STYLE = new HashSet<>(Arrays.asList("execute", "return"));
 
     private final Set<String> blocked;
     private final Set<String> wrappers;
@@ -28,6 +26,15 @@ final class CommandMatcher {
         stopWords = new HashSet<>(s.antiDisableStopKeywords);
     }
 
+    static boolean isRunStyle(String name) {
+        return RUN_STYLE.contains(name);
+    }
+
+    static boolean isWhitelistToggle(String[] tokens) {
+        return tokens.length == 2 && normalize(tokens[0]).equals("whitelist")
+                && (tokens[1].equals("on") || tokens[1].equals("off"));
+    }
+
     static String lc(String s) {
         return s == null ? "" : s.toLowerCase(Locale.ROOT);
     }
@@ -39,7 +46,6 @@ final class CommandMatcher {
         return s.substring(i);
     }
 
-    // "//WAND" -> "wand", "bukkit:pl" -> "pl"
     static String normalize(String token) {
         String t = stripSlashes(lc(token == null ? "" : token.trim()));
         int colon = t.indexOf(':');
@@ -61,7 +67,6 @@ final class CommandMatcher {
         return !bare.isEmpty() && blocked.contains(bare);
     }
 
-    // returns the blocked command this line runs (directly or inside a wrapper), or null
     String findBlocked(String line) {
         String[] t = tokens(stripSlashes(lc(line).trim()));
         if (t.length == 0) return null;
@@ -69,10 +74,10 @@ final class CommandMatcher {
         if (!scanWrapped) return null;
 
         String wrapper = normalize(t[0]);
-        if (!wrappers.contains(wrapper)) return null;
-        boolean isExecute = wrapper.equals("execute");
+        boolean runStyle = isRunStyle(wrapper);
+        if (!runStyle && !wrappers.contains(wrapper)) return null;
         for (int i = 1; i < t.length; i++) {
-            if (isExecute) {
+            if (runStyle) {
                 if (t[i].equals("run") && i + 1 < t.length && isBlockedName(t[i + 1])) return normalize(t[i + 1]);
             } else if (isBlockedName(t[i])) {
                 return normalize(t[i]);
@@ -81,7 +86,6 @@ final class CommandMatcher {
         return null;
     }
 
-    // whole words only, so "shop" does not look like "op"
     boolean changesPermissions(String line) {
         String full = stripSlashes(lc(line).trim());
         String[] t = tokens(full);

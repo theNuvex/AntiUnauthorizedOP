@@ -1,6 +1,3 @@
-// AntiUnauthorizedOP - Copyright (C) 2026 theNuvex
-// Licensed under the GNU General Public License v3.0 or later, see the LICENSE file.
-
 package io.github.thenuvex.antiunauthorizedop;
 
 import org.bukkit.Bukkit;
@@ -18,7 +15,6 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-// scans players, runs the punishments and handles the temporary whitelist
 final class Guard {
 
     private final AntiUnauthorizedOP plugin;
@@ -37,8 +33,13 @@ final class Guard {
         this.plugin = plugin;
     }
 
-    // offline-mode names can be odd. "@a" inside "ban {player}" would hit everyone online,
-    // so only plain names get console commands
+    void reset() {
+        rescanPending.set(false);
+        pendingRechecks.clear();
+        joinRetries.clear();
+    }
+
+    // offline mode allows names like "@a", and "ban @a" would ban everyone
     static boolean isPlainName(String name) {
         return name != null && name.matches("[A-Za-z0-9_.][A-Za-z0-9_.\\-]{0,31}");
     }
@@ -52,11 +53,10 @@ final class Guard {
     }
 
     void scanAll() {
-        for (Player p : plugin.onlinePlayers()) safeCheck(p, false);
+        for (Player p : plugin.onlinePlayers()) tryCheck(p, false);
         prune();
     }
 
-    // cheap pass over the OP flag only, so a fresh OP does not wait for the next full scan
     void scanOps() {
         TrustList trust = plugin.trust();
         for (Player p : plugin.onlinePlayers()) {
@@ -73,9 +73,8 @@ final class Guard {
         Settings s = plugin.settings();
         if (!s.punishOnJoin) return;
 
-        // op is known right away, permissions from the permission plugin may still be loading
-        if (player.isOp()) safeCheck(player, true);
-        Bukkit.getScheduler().runTaskLater(plugin, () -> safeCheck(player, true), s.joinCheckDelayTicks);
+        if (player.isOp()) tryCheck(player, true);
+        Bukkit.getScheduler().runTaskLater(plugin, () -> tryCheck(player, true), s.joinCheckDelayTicks);
     }
 
     void playerQuit(Player player) {
@@ -84,41 +83,28 @@ final class Guard {
         joinedAt.remove(name);
         monitorReported.remove(name);
         pendingRechecks.remove(player.getUniqueId());
-        // someone who was kicked and comes straight back must not get the cooldown as a head start
         lastPunish.remove(name);
     }
 
-    // one re-check a tick after a command, extra commands in the meantime share it
-    void recheckSoon(Player player) {
+    void checkLater(Player player) {
         if (plugin.trust().isTrusted(player)) return;
         UUID id = player.getUniqueId();
         if (!pendingRechecks.add(id)) return;
-        try {
-            Bukkit.getScheduler().runTaskLater(plugin, () -> {
-                pendingRechecks.remove(id);
-                safeCheck(player, false);
-            }, 1L);
-        } catch (RuntimeException ex) {
+        Bukkit.getScheduler().runTaskLater(plugin, () -> {
             pendingRechecks.remove(id);
-            throw ex;
-        }
+            tryCheck(player, false);
+        }, 1L);
     }
 
-    // full re-scan after something that may have changed permissions
-    void rescanAllSoon() {
+    void rescanLater() {
         if (!rescanPending.compareAndSet(false, true)) return;
-        try {
-            Bukkit.getScheduler().runTaskLater(plugin, () -> {
-                rescanPending.set(false);
-                for (Player p : plugin.onlinePlayers()) safeCheck(p, false);
-            }, Math.max(2, plugin.settings().joinCheckDelayTicks));
-        } catch (RuntimeException ex) {
+        Bukkit.getScheduler().runTaskLater(plugin, () -> {
             rescanPending.set(false);
-            throw ex;
-        }
+            for (Player p : plugin.onlinePlayers()) tryCheck(p, false);
+        }, Math.max(2, plugin.settings().joinCheckDelayTicks));
     }
 
-    void safeCheck(Player player, boolean onJoin) {
+    void tryCheck(Player player, boolean onJoin) {
         try {
             check(player, onJoin);
         } catch (RuntimeException ex) {
@@ -141,7 +127,7 @@ final class Guard {
         Settings s = plugin.settings();
         long now = System.currentTimeMillis();
         Long last = lastPunish.get(name);
-        if (last != null && now - last < s.cooldownSeconds * 1000L) return;
+        if (last != null && now >= last && now - last < s.cooldownSeconds * 1000L) return;
 
         Set<String> granted = PermissionAnalyzer.granted(player);
         if (plugin.debug()) plugin.debugLog(name + " granted: " + granted);
@@ -150,7 +136,7 @@ final class Guard {
             int tries = joinRetries.getOrDefault(name, 0);
             if (tries < s.maxJoinRetries) {
                 joinRetries.put(name, tries + 1);
-                Bukkit.getScheduler().runTaskLater(plugin, () -> safeCheck(player, true), s.joinCheckDelayTicks);
+                Bukkit.getScheduler().runTaskLater(plugin, () -> tryCheck(player, true), s.joinCheckDelayTicks);
                 return;
             }
         }
@@ -163,18 +149,15 @@ final class Guard {
                 + ", granted=" + SecurityLog.summarize(granted);
 
         if (!active) {
-            // no cooldown here, once punishments get switched on this player has to be handled right away
             if (monitorReported.add(name)) {
                 String why = s.enablePunish ? "allowed_names is not configured" : "enable_punish is false";
-                plugin.securityLog().write("Unauthorized OP/permission detected for '" + name + "' (" + reason
-                        + "); NOT punished because " + why + "." + snapshot);
+                plugin.securityLog().write("Unauthorized OP/perms on " + name + " (" + reason + "), not punished: " + why + "." + snapshot);
             }
             return;
         }
 
         lastPunish.put(name, now);
-        plugin.securityLog().write("Unauthorized OP/permission detected for '" + name + "' (" + reason
-                + "); punishing." + snapshot);
+        plugin.securityLog().write("Unauthorized OP/perms on " + name + " (" + reason + "), punishing." + snapshot);
         punish(player, s);
     }
 
@@ -183,63 +166,38 @@ final class Guard {
         return matches.isEmpty() ? null : matches.get(0);
     }
 
+    @SuppressWarnings("deprecation")
     private void punish(Player player, Settings s) {
         String name = player.getName();
 
-        if (player.isOp()) {
-            try {
-                player.setOp(false);
-            } catch (RuntimeException ex) {
-                plugin.warn("Could not deop " + name + ": " + ex.getMessage());
-            }
-        }
+        if (player.isOp()) player.setOp(false);
 
         if (isPlainName(name)) {
             for (String template : s.punishCommands) {
-                plugin.runAsConsole(template.replace("{player}", name), "Punish");
+                plugin.console(template.replace("{player}", name), "Punish");
             }
         } else {
-            plugin.securityLog().write("Name '" + name + "' has unusual characters, punish commands were not run "
-                    + "for it because they could hit other players. Kicking instead.");
-            kick(player, s.failsafeKickMessage);
+            plugin.securityLog().write("Weird name '" + name + "', skipping punish commands and kicking.");
+            player.kickPlayer(s.failsafeKickMessage);
         }
 
         if (s.whitelistOnPunish) enableWhitelist();
         if (s.failsafeKickTicks > 0) {
-            Bukkit.getScheduler().runTaskLater(plugin, () -> verifyPunishment(player), s.failsafeKickTicks);
-        }
-    }
-
-    // the configured commands may not have worked (no ban plugin, typo, ...), so check and kick if needed
-    private void verifyPunishment(Player player) {
-        try {
-            Settings s = plugin.settings();
-            if (!player.isOnline() || plugin.trust().isTrusted(player)) return;
-
-            boolean stillDangerous = player.isOp()
-                    || !PermissionAnalyzer.matches(player, PermissionAnalyzer.granted(player), s.dangerousPermissions, true).isEmpty();
-            if (!stillDangerous) return;
-
-            plugin.securityLog().write("Punish commands did not neutralise '" + player.getName() + "'; kicking.");
-            kick(player, s.failsafeKickMessage);
-        } catch (RuntimeException ex) {
-            reportError(player, ex);
+            Bukkit.getScheduler().runTaskLater(plugin, () -> checkAgain(player), s.failsafeKickTicks);
         }
     }
 
     @SuppressWarnings("deprecation")
-    private void kick(Player player, String message) {
-        try {
-            player.kickPlayer(message);
-        } catch (LinkageError ex) {
-            // this overload is deprecated on paper, fall back to the console command if it is ever removed
-            if (isPlainName(player.getName())) {
-                plugin.runAsConsole("kick " + player.getName() + " " + message, "Kick");
-            }
-        }
+    // in case the punish commands did nothing (no ban plugin, typo...)
+    private void checkAgain(Player player) {
+        if (!player.isOnline() || plugin.trust().isTrusted(player)) return;
+        Settings s = plugin.settings();
+        if (!player.isOp() && firstMatch(player, PermissionAnalyzer.granted(player), s) == null) return;
+
+        plugin.securityLog().write(player.getName() + " still has OP/perms after the punish commands, kicking.");
+        player.kickPlayer(s.failsafeKickMessage);
     }
 
-    // looks through ops.json too, because operators do not have to be online
     void auditOperators() {
         Settings s = plugin.settings();
         TrustList trust = plugin.trust();
@@ -249,8 +207,8 @@ final class Guard {
             if (trust.isListed(op.getName(), op.getUniqueId())) continue;
 
             String who = op.getName() + " (" + op.getUniqueId() + ")";
-            plugin.securityLog().write("Operator not on the trust list: " + who);
-            plugin.warn("Operator not on the trust list: " + who);
+            plugin.securityLog().write("Untrusted operator: " + who);
+            plugin.warn("Untrusted operator: " + who);
             if (s.opAuditDeop && plugin.punishmentsActive()) {
                 op.setOp(false);
                 plugin.securityLog().write("Removed OP from " + who);
@@ -258,32 +216,46 @@ final class Guard {
         }
     }
 
-    private File whitelistStateFile() {
+    private File whitelistFile() {
         return new File(plugin.getDataFolder(), "whitelist-state.txt");
     }
 
-    // the whitelist flag is saved in server.properties, so if the server dies while we have it on, it stays on.
-    // the old value goes into a file until it has been put back
+    // the whitelist flag is written to server.properties, so keep the old value
+    // on disk in case the server dies before we put it back
     private void enableWhitelist() {
         try {
+            int seconds = plugin.settings().whitelistAutoOffSeconds;
+            if (seconds <= 0) {
+                cancelWhitelistTask();
+                whitelistBefore = null;
+                whitelistFile().delete();
+                Bukkit.getServer().setWhitelist(true);
+                return;
+            }
+
             if (whitelistBefore == null) {
-                whitelistBefore = Bukkit.getServer().hasWhitelist();
-                rememberWhitelist(whitelistBefore);
+                boolean before = Bukkit.getServer().hasWhitelist();
+                if (!saveWhitelist(before)) {
+                    plugin.securityLog().write("Couldn't save the whitelist state, leaving the whitelist alone.");
+                    return;
+                }
+                whitelistBefore = before;
             }
             Bukkit.getServer().setWhitelist(true);
             cancelWhitelistTask();
-
-            int seconds = plugin.settings().whitelistAutoOffSeconds;
-            if (seconds > 0) {
-                whitelistTaskId = Bukkit.getScheduler().runTaskLater(plugin, this::restoreWhitelist, seconds * 20L).getTaskId();
-            } else {
-                // admin wants it to stay on
-                whitelistBefore = null;
-                whitelistStateFile().delete();
-            }
+            whitelistTaskId = Bukkit.getScheduler().runTaskLater(plugin, this::restoreWhitelist, seconds * 20L).getTaskId();
         } catch (RuntimeException ex) {
-            plugin.warn("Could not enable the whitelist: " + ex.getMessage());
+            plugin.warn("Couldn't turn the whitelist on: " + ex.getMessage());
         }
+    }
+
+    // an admin ran /whitelist on|off, don't undo it afterwards
+    void keepWhitelist() {
+        if (whitelistBefore == null) return;
+        cancelWhitelistTask();
+        whitelistBefore = null;
+        whitelistFile().delete();
+        plugin.securityLog().write("Whitelist was changed by hand, leaving it as it is.");
     }
 
     void restoreWhitelist() {
@@ -293,38 +265,49 @@ final class Guard {
         if (before == null) return;
         try {
             Bukkit.getServer().setWhitelist(before);
-            whitelistStateFile().delete();
+            whitelistFile().delete();
         } catch (RuntimeException ex) {
-            plugin.warn("Could not restore the whitelist: " + ex.getMessage());
+            plugin.warn("Couldn't restore the whitelist: " + ex.getMessage());
         }
     }
 
-    // called on startup: if a state file is still there, the last run ended while the whitelist was forced on
     void recoverWhitelist() {
-        File file = whitelistStateFile();
+        File file = whitelistFile();
         if (!file.isFile()) return;
+
+        String text;
         try {
-            String text = new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8).trim();
-            if (text.equals("true") || text.equals("false")) {
-                boolean before = Boolean.parseBoolean(text);
-                Bukkit.getServer().setWhitelist(before);
-                plugin.securityLog().write("The server stopped while the plugin had the whitelist switched on. "
-                        + "Whitelist set back to " + before + ".");
-            }
-        } catch (IOException | RuntimeException ex) {
-            plugin.warn("Could not recover the whitelist state: " + ex.getMessage());
-        } finally {
-            file.delete();
+            text = new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8).trim();
+        } catch (IOException ex) {
+            plugin.warn("Couldn't read " + file.getName() + ", will retry next start: " + ex.getMessage());
+            return;
         }
+        if (!text.equals("true") && !text.equals("false")) {
+            plugin.warn("Ignoring broken " + file.getName());
+            file.delete();
+            return;
+        }
+
+        boolean before = Boolean.parseBoolean(text);
+        try {
+            Bukkit.getServer().setWhitelist(before);
+        } catch (RuntimeException ex) {
+            plugin.warn("Couldn't reset the whitelist (" + ex.getMessage() + "), will retry next start.");
+            return;
+        }
+        plugin.securityLog().write("Whitelist was left on by a crash, set back to " + before + ".");
+        if (!file.delete()) plugin.warn("Couldn't delete " + file.getName());
     }
 
-    private void rememberWhitelist(boolean value) {
+    private boolean saveWhitelist(boolean value) {
         try {
             File folder = plugin.getDataFolder();
-            if (!folder.exists() && !folder.mkdirs()) return;
-            Files.write(whitelistStateFile().toPath(), String.valueOf(value).getBytes(StandardCharsets.UTF_8));
+            if (!folder.exists() && !folder.mkdirs()) return false;
+            Files.write(whitelistFile().toPath(), String.valueOf(value).getBytes(StandardCharsets.UTF_8));
+            return true;
         } catch (IOException ex) {
-            plugin.warn("Could not save the whitelist state: " + ex.getMessage());
+            plugin.warn("Couldn't save whitelist state: " + ex.getMessage());
+            return false;
         }
     }
 
@@ -337,11 +320,10 @@ final class Guard {
     private void prune() {
         long now = System.currentTimeMillis();
         long cooldown = plugin.settings().cooldownSeconds * 1000L;
-        lastPunish.entrySet().removeIf(e -> now - e.getValue() > cooldown);
+        lastPunish.entrySet().removeIf(e -> now < e.getValue() || now - e.getValue() > cooldown);
         plugin.probes().prune();
     }
 
-    // at most once a minute, a broken permission plugin would flood the console otherwise
     private void reportError(Player player, Throwable t) {
         long now = System.currentTimeMillis();
         if (now - lastErrorLog < 60_000L) return;

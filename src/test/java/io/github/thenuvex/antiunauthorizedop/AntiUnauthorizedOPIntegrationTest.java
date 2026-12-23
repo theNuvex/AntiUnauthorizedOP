@@ -1,6 +1,3 @@
-// AntiUnauthorizedOP - Copyright (C) 2026 theNuvex
-// Licensed under the GNU General Public License v3.0 or later, see the LICENSE file.
-
 package io.github.thenuvex.antiunauthorizedop;
 
 import be.seeseemelk.mockbukkit.MockBukkit;
@@ -59,12 +56,12 @@ class AntiUnauthorizedOPIntegrationTest {
     }
 
     @Test
-    void shippedConfigIsMonitorOnlyUntilConfigured() {
+    void defaultConfigDoesNotPunish() {
         assertFalse(plugin.punishmentsActive());
     }
 
     @Test
-    void blockedCommandsAreCancelled() {
+    void blockedCommands() {
         PlayerMock player = server.addPlayer("Notch");
         assertTrue(cancelled(player, "/op Steve"));
         assertTrue(cancelled(player, "/plugins"));
@@ -73,7 +70,7 @@ class AntiUnauthorizedOPIntegrationTest {
     }
 
     @Test
-    void unrelatedCommandsAreNotCancelled() {
+    void otherCommands() {
         PlayerMock player = server.addPlayer("Notch");
         assertFalse(cancelled(player, "/spawn"));
         assertFalse(cancelled(player, "/ "));
@@ -81,7 +78,7 @@ class AntiUnauthorizedOPIntegrationTest {
     }
 
     @Test
-    void checkReportsDangerousPlayer() {
+    void checkDangerous() {
         PlayerMock admin = server.addPlayer("Admin");
         admin.setOp(true);
         PlayerMock target = server.addPlayer("Griefer");
@@ -92,7 +89,7 @@ class AntiUnauthorizedOPIntegrationTest {
     }
 
     @Test
-    void checkReportsSafePlayer() {
+    void checkSafe() {
         PlayerMock admin = server.addPlayer("Admin");
         admin.setOp(true);
         server.addPlayer("Regular");
@@ -102,7 +99,7 @@ class AntiUnauthorizedOPIntegrationTest {
     }
 
     @Test
-    void checkListsMatchedPatterns() {
+    void checkShowsMatches() {
         PlayerMock admin = server.addPlayer("Admin");
         admin.setOp(true);
         PlayerMock target = server.addPlayer("Offender");
@@ -118,14 +115,14 @@ class AntiUnauthorizedOPIntegrationTest {
     }
 
     @Test
-    void playersWithoutPermissionCannotUseTheCommand() {
+    void noPermission() {
         PlayerMock user = server.addPlayer("User");
         auop(user, "reload");
         assertTrue(messages(user).contains("permission"));
     }
 
     @Test
-    void tabCompletionSuggestsSubCommands() {
+    void tabComplete() {
         PlayerMock admin = server.addPlayer("Admin");
         admin.setOp(true);
         PluginCommand command = plugin.getCommand("auop");

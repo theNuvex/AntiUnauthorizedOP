@@ -1,6 +1,3 @@
-// AntiUnauthorizedOP - Copyright (C) 2026 theNuvex
-// Licensed under the GNU General Public License v3.0 or later, see the LICENSE file.
-
 package io.github.thenuvex.antiunauthorizedop;
 
 import org.bukkit.Bukkit;
@@ -15,9 +12,7 @@ import org.bukkit.scheduler.BukkitTask;
 
 import java.io.File;
 import java.io.IOException;
-import java.text.SimpleDateFormat;
 import java.util.ArrayList;
-import java.util.Date;
 import java.util.List;
 
 public class AntiUnauthorizedOP extends JavaPlugin {
@@ -30,7 +25,6 @@ public class AntiUnauthorizedOP extends JavaPlugin {
     private volatile boolean started;
     private volatile String configPath = "?";
 
-    // these live as long as the plugin object, so cooldowns and the re-enable limit survive an automatic re-enable
     private final Guard guard = new Guard(this);
     private final ProbeTracker probes = new ProbeTracker(this);
     private final AntiDisable antiDisable = new AntiDisable(this);
@@ -41,6 +35,7 @@ public class AntiUnauthorizedOP extends JavaPlugin {
     @Override
     public void onEnable() {
         saveDefaultConfig();
+        guard.reset();
         reloadSettings(null);
         guard.recoverWhitelist();
 
@@ -49,7 +44,7 @@ public class AntiUnauthorizedOP extends JavaPlugin {
         try {
             pm.registerEvents(new TabListener(this), this);
         } catch (LinkageError ex) {
-            warn("This server has no PlayerCommandSendEvent, tab_control will not do anything.");
+            warn("No PlayerCommandSendEvent here, tab_control is disabled.");
         }
 
         PluginCommand command = getCommand("auop");
@@ -68,14 +63,11 @@ public class AntiUnauthorizedOP extends JavaPlugin {
     @Override
     public void onDisable() {
         guard.restoreWhitelist();
-        // if onEnable never got through there is nothing to protect yet
         if (started) antiDisable.onDisable();
         started = false;
     }
 
-    // reads config.yml from disk, returns null on success or a message for the sender. getConfig() is not
-    // used on purpose: if the file can't be parsed it quietly falls back to the copy in the jar, where
-    // allowed_names is CHANGE_ME
+    // not using getConfig(): with a broken file it silently falls back to the jar defaults
     String reloadSettings(CommandSender requester) {
         File file = new File(getDataFolder(), "config.yml");
         YamlConfiguration yaml = new YamlConfiguration();
@@ -84,10 +76,10 @@ public class AntiUnauthorizedOP extends JavaPlugin {
         } catch (IOException | InvalidConfigurationException ex) {
             String reason = String.valueOf(ex.getMessage()).split("\n")[0];
             if (settings != null) {
-                warn("config.yml could not be read (" + reason + "). Keeping the previous settings.");
-                return "config.yml has errors, the previous settings are still active. See the console.";
+                warn("Couldn't read config.yml (" + reason + "), keeping the old settings.");
+                return "config.yml has errors, still using the old one (see console).";
             }
-            warn("config.yml could not be read (" + reason + "). Using built-in defaults, so the plugin is MONITOR-ONLY.");
+            warn("Couldn't read config.yml (" + reason + "), running in monitor-only mode.");
             yaml = new YamlConfiguration();
         }
 
@@ -95,13 +87,10 @@ public class AntiUnauthorizedOP extends JavaPlugin {
         SecurityLog log = new SecurityLog(getDataFolder(), s, getLogger());
         TrustList list = TrustList.parse(s.allowedNames, s.trustedIps, log, getLogger());
 
-        // reloading a config that does not trust you would get you punished on the next scan
         if (requester instanceof Player && trust != null) {
             Player who = (Player) requester;
             if (trust.isTrusted(who) && list.isConfigured() && !list.isTrusted(who)) {
-                warn("Reload cancelled, " + who.getName() + " would not be trusted by the new allowed_names.");
-                return "Reload cancelled: with this config.yml you would no longer be trusted and would be punished. "
-                        + "Check allowed_names (and trusted_ips).";
+                return "Not reloaded, this config would remove your own trust. Check allowed_names / trusted_ips.";
             }
         }
 
@@ -113,17 +102,13 @@ public class AntiUnauthorizedOP extends JavaPlugin {
         this.configPath = file.getAbsolutePath();
 
         for (String warning : s.warnings) warn("config.yml: " + warning);
-        getLogger().info("Loaded " + configPath + " (modified "
-                + new SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(new Date(file.lastModified()))
-                + "), " + list.size() + " trusted entr" + (list.size() == 1 ? "y" : "ies") + ".");
+        getLogger().info("Loaded " + configPath + " (" + list.size() + " trusted)");
 
         if (!list.isConfigured()) {
-            warn("allowed_names is not configured. Running in MONITOR-ONLY mode: nobody will be punished "
-                    + "until you add your own name or UUID to allowed_names in config.yml and run /auop reload.");
+            warn("allowed_names is empty, monitor-only mode. Add your name or UUID to config.yml and run /auop reload.");
         } else if (!Bukkit.getOnlineMode() && list.hasNameEntries()) {
-            warn("The server is in offline mode, so anyone can join under a trusted name. Pin the names to "
-                    + "addresses with trusted_ips or make sure a login plugin protects them "
-                    + "(ignore this if the server runs behind an online-mode proxy).");
+            warn("Offline mode: anyone can join with a trusted name. Use trusted_ips or a login plugin "
+                    + "(ignore this behind an online-mode proxy).");
         }
         return null;
     }
@@ -154,7 +139,6 @@ public class AntiUnauthorizedOP extends JavaPlugin {
     boolean debug() { return debug; }
     void setDebug(boolean value) { debug = value; }
 
-    // punishing needs enable_punish and at least one trusted entry, otherwise a fresh install could ban its owner
     boolean punishmentsActive() {
         return settings.enablePunish && trust.isConfigured();
     }
@@ -163,7 +147,6 @@ public class AntiUnauthorizedOP extends JavaPlugin {
         if (!settings.silent) getLogger().info(message);
     }
 
-    // debug is something the admin switched on by hand, so "silent" does not apply
     void debugLog(String message) {
         if (debug) getLogger().info("[debug] " + message);
     }
@@ -172,10 +155,10 @@ public class AntiUnauthorizedOP extends JavaPlugin {
         getLogger().warning(message);
     }
 
-    void runAsConsole(String command, String label) {
+    void console(String command, String label) {
         try {
             if (!Bukkit.dispatchCommand(Bukkit.getConsoleSender(), command)) {
-                securityLog.write(label + " command returned false: " + command);
+                securityLog.write(label + " command didn't run: " + command);
             }
         } catch (RuntimeException ex) {
             securityLog.write(label + " command failed (" + ex + "): " + command);
@@ -184,11 +167,7 @@ public class AntiUnauthorizedOP extends JavaPlugin {
 
     @SuppressWarnings("deprecation")
     String version() {
-        try {
-            return getDescription().getVersion();
-        } catch (LinkageError | RuntimeException ex) {
-            return "unknown";
-        }
+        return getDescription().getVersion();
     }
 
     List<Player> onlinePlayers() {

@@ -1,6 +1,3 @@
-// AntiUnauthorizedOP - Copyright (C) 2026 theNuvex
-// Licensed under the GNU General Public License v3.0 or later, see the LICENSE file.
-
 package io.github.thenuvex.antiunauthorizedop;
 
 import org.junit.jupiter.api.Test;
@@ -19,7 +16,7 @@ class CommandMatcherTest {
     private final CommandMatcher matcher = new CommandMatcher(TestSupport.settings(CONFIG));
 
     @Test
-    void normalizeStripsSlashesNamespaceAndCase() {
+    void normalize() {
         assertEquals("wand", CommandMatcher.normalize("//WAND"));
         assertEquals("wand", CommandMatcher.normalize("worldedit:/wand"));
         assertEquals("pl", CommandMatcher.normalize("bukkit:pl"));
@@ -27,14 +24,14 @@ class CommandMatcherTest {
     }
 
     @Test
-    void tokensNeverThrowOnBlankInput() {
+    void blankInput() {
         assertArrayEquals(new String[0], CommandMatcher.tokens("   "));
         assertArrayEquals(new String[0], CommandMatcher.tokens(null));
         assertArrayEquals(new String[]{"a", "b"}, CommandMatcher.tokens("  a   b "));
     }
 
     @Test
-    void directCommandsAreBlocked() {
+    void blocked() {
         assertEquals("op", matcher.findBlocked("op Steve"));
         assertEquals("op", matcher.findBlocked("/OP Steve"));
         assertEquals("op", matcher.findBlocked("minecraft:op Steve"));
@@ -44,7 +41,7 @@ class CommandMatcherTest {
     }
 
     @Test
-    void unrelatedAndMalformedCommandsAreNotBlocked() {
+    void notBlocked() {
         assertNull(matcher.findBlocked("spawn"));
         assertNull(matcher.findBlocked("stopwatch go"));
         assertNull(matcher.findBlocked(""));
@@ -53,7 +50,7 @@ class CommandMatcherTest {
     }
 
     @Test
-    void commandsHiddenInWrappersAreBlocked() {
+    void wrapped() {
         assertEquals("op", matcher.findBlocked("execute as @s run op Steve"));
         assertEquals("lp", matcher.findBlocked("minecraft:execute as @a at @s run lp user x permission set *"));
         assertEquals("op", matcher.findBlocked("execute as @a run execute at @s run op Steve"));
@@ -62,14 +59,41 @@ class CommandMatcherTest {
     }
 
     @Test
-    void wrapperScanCanBeDisabled() {
-        CommandMatcher off = new CommandMatcher(TestSupport.settings(CONFIG + "scan_wrapped_commands: false\n"));
-        assertNull(off.findBlocked("execute as @s run op Steve"));
-        assertNotNull(off.findBlocked("op Steve"));
+    void returnRun() {
+        assertEquals("op", matcher.findBlocked("return run op Steve"));
+        assertEquals("op", matcher.findBlocked("minecraft:return run op Steve"));
+        assertEquals("lp", matcher.findBlocked("execute as @a run return run lp user x permission set *"));
+        assertNull(matcher.findBlocked("return run say hi"));
+        assertNull(matcher.findBlocked("return 1"));
+        assertNull(matcher.findBlocked("return fail"));
     }
 
     @Test
-    void permissionTriggersMatchWholeWords() {
+    void executeAlwaysScanned() {
+        CommandMatcher only = new CommandMatcher(TestSupport.settings(CONFIG + "command_wrappers: [sudo]\n"));
+        assertEquals("op", only.findBlocked("execute as @s run op Steve"));
+        assertEquals("op", only.findBlocked("return run op Steve"));
+        assertEquals("op", only.findBlocked("sudo Steve op Steve"));
+    }
+
+    @Test
+    void whitelistToggle() {
+        assertTrue(CommandMatcher.isWhitelistToggle(CommandMatcher.tokens("whitelist on")));
+        assertTrue(CommandMatcher.isWhitelistToggle(CommandMatcher.tokens("minecraft:whitelist off")));
+        assertFalse(CommandMatcher.isWhitelistToggle(CommandMatcher.tokens("whitelist add steve")));
+        assertFalse(CommandMatcher.isWhitelistToggle(CommandMatcher.tokens("whitelist")));
+    }
+
+    @Test
+    void wrapperScanOff() {
+        CommandMatcher off = new CommandMatcher(TestSupport.settings(CONFIG + "scan_wrapped_commands: false\n"));
+        assertNull(off.findBlocked("execute as @s run op Steve"));
+        assertNotNull(off.findBlocked("op Steve"));
+        assertNull(off.findBlocked("return run op Steve"));
+    }
+
+    @Test
+    void permTriggers() {
         assertTrue(matcher.changesPermissions("op Steve"));
         assertTrue(matcher.changesPermissions("lp user Steve permission set x true"));
         assertTrue(matcher.changesPermissions("permissions reload"));
@@ -80,7 +104,7 @@ class CommandMatcherTest {
     }
 
     @Test
-    void shutdownCommands() {
+    void shutdown() {
         assertTrue(matcher.isShutdown(CommandMatcher.tokens("stop")));
         assertTrue(matcher.isShutdown(CommandMatcher.tokens("minecraft:stop")));
         assertTrue(matcher.isShutdown(CommandMatcher.tokens("reload confirm")));
