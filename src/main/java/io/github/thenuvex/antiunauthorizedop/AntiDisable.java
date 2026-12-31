@@ -99,7 +99,7 @@ final class AntiDisable {
         try {
             Method m = Bukkit.getServer().getClass().getMethod("isStopping");
             return (Boolean) m.invoke(Bukkit.getServer());
-        } catch (ReflectiveOperationException ex) {
+        } catch (ReflectiveOperationException | RuntimeException ex) {
             return false;
         }
     }

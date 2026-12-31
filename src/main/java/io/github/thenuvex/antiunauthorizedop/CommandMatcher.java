@@ -1,6 +1,7 @@
 package io.github.thenuvex.antiunauthorizedop;
 
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -12,6 +13,18 @@ final class CommandMatcher {
 
     private static final Set<String> RUN_STYLE = new HashSet<>(Arrays.asList("execute", "return"));
 
+    // other names the same commands go by (bukkit, essentials, luckperms, plugman, worldedit)
+    private static final String[][] ALIASES = {
+            {"help", "?", "ehelp"},
+            {"plugins", "pl"},
+            {"version", "ver", "about"},
+            {"broadcast", "bc", "bcast", "ebc", "ebcast", "ebroadcast", "eshout"},
+            {"luckperms", "lp", "perm", "perms", "permission", "permissions"},
+            {"plugman", "plm"},
+            {"brush", "br"},
+            {"sudo", "esudo"}
+    };
+
     private final Set<String> blocked;
     private final Set<String> wrappers;
     private final boolean scanWrapped;
@@ -19,11 +32,19 @@ final class CommandMatcher {
     private final Set<String> stopWords;
 
     CommandMatcher(Settings s) {
-        blocked = s.blockedCommands;
+        blocked = withAliases(s.blockedCommands);
         wrappers = s.commandWrappers;
         scanWrapped = s.scanWrappedCommands;
         permTriggers = s.permChangeTriggers;
         stopWords = new HashSet<>(s.antiDisableStopKeywords);
+    }
+
+    static Set<String> withAliases(Set<String> names) {
+        Set<String> out = new HashSet<>(names);
+        for (String[] group : ALIASES) {
+            if (!Collections.disjoint(names, Arrays.asList(group))) Collections.addAll(out, group);
+        }
+        return out;
     }
 
     static boolean isRunStyle(String name) {

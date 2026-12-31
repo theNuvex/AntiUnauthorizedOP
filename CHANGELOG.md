@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.2
+
+- blocked commands now cover their aliases too: `/?`, `/ehelp`, `/esudo`, `/plm`, `//br`, `/ebc` and friends got
+  through before
+- tiny anti-disable fix
+
 ## 1.0.1
 
 - `/return run` and the other LuckPerms command names (`/perms` etc.) are blocked now

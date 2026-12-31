@@ -77,6 +77,19 @@ class CommandMatcherTest {
     }
 
     @Test
+    void aliases() {
+        CommandMatcher m = new CommandMatcher(TestSupport.settings("blocked_commands: [help, bc, brush, plugman]\n"));
+        assertEquals("?", m.findBlocked("? 2"));
+        assertEquals("?", m.findBlocked("bukkit:?"));
+        assertEquals("br", m.findBlocked("//br sphere stone"));
+        assertEquals("plm", m.findBlocked("plm disable x"));
+        assertEquals("ebroadcast", m.findBlocked("ebroadcast hi"));
+        assertEquals("help", m.findBlocked("esudo Steve help"));
+        assertNull(m.findBlocked("shout hi"));
+        assertNull(m.findBlocked("msg Steve ?"));
+    }
+
+    @Test
     void whitelistToggle() {
         assertTrue(CommandMatcher.isWhitelistToggle(CommandMatcher.tokens("whitelist on")));
         assertTrue(CommandMatcher.isWhitelistToggle(CommandMatcher.tokens("minecraft:whitelist off")));

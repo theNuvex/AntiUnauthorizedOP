@@ -72,7 +72,7 @@ final class Settings {
         punishCommands = strings(c, "punish_commands");
         dangerousPermissions = lower(strings(c, "dangerous_permissions"));
         blockedCommands = slashless(strings(c, "blocked_commands"), true);
-        commandWrappers = normalized(orDefault(strings(c, "command_wrappers"), "execute", "sudo"));
+        commandWrappers = CommandMatcher.withAliases(normalized(orDefault(strings(c, "command_wrappers"), "execute", "sudo")));
         permChangeTriggers = new ArrayList<>(lower(orDefault(strings(c, "perm_change_triggers"),
                 "op", "deop", "lp", "luckperms", "perm", "perms", "permission", "pex", "lp user", "permission set")));
         tabList = slashless(strings(c, "tab_control.list"), false);
